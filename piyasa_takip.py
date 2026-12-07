@@ -674,6 +674,8 @@ yen = r2[5].selectbox("Yenileme", ["Kapalı", "10 sn", "15 sn", "30 sn", "60 sn"
 yenile = {"Kapalı": None, "10 sn": 10, "15 sn": 15, "30 sn": 30, "60 sn": 60}[yen]
 
 
+ayar["fil"] = FIL
+
 tab1, tab2 = st.tabs(["Grafik", "Genel bakış"])
 
 

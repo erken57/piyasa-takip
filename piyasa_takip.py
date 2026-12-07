@@ -67,11 +67,11 @@ def formasyonlar(d, w=5):
     s20 = d.SMA20.values
     n, out = len(d), []
 
-    def ekle(ad, yon, bas, son, tip, isaret, cizgiler=None, hedef=None, grp=None, tur=None):
+    def ekle(ad, yon, bas, son, tip, isaret, cizgiler=None, hedef=None, grp=None, tur=None, etk=None):
         if grp is None:
             grp = ("kirilim" if ad.endswith("kırılımı") else "geo") if tip == "figur" else ""
         out.append(dict(ad=ad, yon=yon, bas=bas, son=son, tip=tip, isaret=isaret, grp=grp, tur=tur or ad,
-                        cizgiler=cizgiler or [], hedef=hedef, ulasti=False))
+                        cizgiler=cizgiler or [], hedef=hedef, ulasti=False, etk=etk or []))
 
     def tekrar_sil(tur, bas):  # aynı türden üst üste binen eski formasyonu sil
         out[:] = [q for q in out if not (q["tur"] == tur and abs(q["bas"] - bas) < 12)]
@@ -131,7 +131,7 @@ def formasyonlar(d, w=5):
                 son = min(b + w, n - 1)
                 ekle("Çift tepe", -1, a, son, "figur", (b, h[b]),
                      [[(a, h[a]), (b, h[b])], [(a, boyun), (son + 3, boyun)]],
-                     boyun - ((h[a] + h[b]) / 2 - boyun))
+                     boyun - ((h[a] + h[b]) / 2 - boyun), etk=[(a, h[a], "Tepe 1"), (b, h[b], "Tepe 2")])
     for k in range(1, len(tl)):
         a, b = tl[k - 1], tl[k]
         if b - a >= 5 and abs(l[a] - l[b]) / l[a] < 0.015:
@@ -140,7 +140,35 @@ def formasyonlar(d, w=5):
                 son = min(b + w, n - 1)
                 ekle("Çift dip", 1, a, son, "figur", (b, l[b]),
                      [[(a, l[a]), (b, l[b])], [(a, boyun), (son + 3, boyun)]],
-                     boyun + (boyun - (l[a] + l[b]) / 2))
+                     boyun + (boyun - (l[a] + l[b]) / 2), etk=[(a, l[a], "Dip 1"), (b, l[b], "Dip 2")])
+
+    # --- Üçlü dip / üçlü tepe ---
+    for k in range(2, len(tl)):
+        a, b, e = tl[k - 2], tl[k - 1], tl[k]
+        dips = [l[a], l[b], l[e]]
+        if max(dips) / min(dips) - 1 < 0.015 and e - a >= 12:
+            p1, p2 = a + int(np.argmax(h[a:b + 1])), b + int(np.argmax(h[b:e + 1]))
+            boyun = max(h[p1], h[p2])
+            if boyun > np.mean(dips) * 1.02:
+                son = min(e + w, n - 1)
+                out[:] = [q for q in out if not (q["tur"] == "Çift dip" and q["bas"] >= a - 2 and q["son"] <= e + w + 2)]
+                tekrar_sil("Üçlü dip", a)
+                ekle("Üçlü dip", 1, a, son, "figur", (e, l[e]),
+                     [[(a, l[a]), (p1, h[p1]), (b, l[b]), (p2, h[p2]), (e, l[e])], [(a, boyun), (son + 3, boyun)]],
+                     boyun + (boyun - np.mean(dips)), etk=[(a, l[a], "Dip 1"), (b, l[b], "Dip 2"), (e, l[e], "Dip 3")])
+    for k in range(2, len(th)):
+        a, b, e = th[k - 2], th[k - 1], th[k]
+        zirve = [h[a], h[b], h[e]]
+        if max(zirve) / min(zirve) - 1 < 0.015 and e - a >= 12:
+            t1, t2 = a + int(np.argmin(l[a:b + 1])), b + int(np.argmin(l[b:e + 1]))
+            boyun = min(l[t1], l[t2])
+            if boyun < np.mean(zirve) * 0.98:
+                son = min(e + w, n - 1)
+                out[:] = [q for q in out if not (q["tur"] == "Çift tepe" and q["bas"] >= a - 2 and q["son"] <= e + w + 2)]
+                tekrar_sil("Üçlü tepe", a)
+                ekle("Üçlü tepe", -1, a, son, "figur", (e, h[e]),
+                     [[(a, h[a]), (t1, l[t1]), (b, h[b]), (t2, l[t2]), (e, h[e])], [(a, boyun), (son + 3, boyun)]],
+                     boyun - (np.mean(zirve) - boyun), etk=[(a, h[a], "Tepe 1"), (b, h[b], "Tepe 2"), (e, h[e], "Tepe 3")])
 
     # --- Omuz-baş-omuz / ters ---
     for k in range(2, len(th)):
@@ -156,7 +184,8 @@ def formasyonlar(d, w=5):
             ekle("Omuz-baş-omuz", -1, a, son, "figur", (e, h[e]),
                  [[(a, h[a]), (t1, l[t1]), (b, h[b]), (t2, l[t2]), (e, h[e])],
                   [(t1, boyun(t1)), (son + 3, boyun(son + 3))]],
-                 boyun(son) - (h[b] - boyun(b)))
+                 boyun(son) - (h[b] - boyun(b)),
+                 etk=[(a, h[a], "Sol omuz"), (b, h[b], "Baş"), (e, h[e], "Sağ omuz")])
     for k in range(2, len(tl)):
         a, b, e = tl[k - 2], tl[k - 1], tl[k]
         if l[b] < l[a] * 0.985 and l[b] < l[e] * 0.985 and abs(l[a] - l[e]) / l[a] < 0.04:
@@ -170,7 +199,8 @@ def formasyonlar(d, w=5):
             ekle("Ters omuz-baş-omuz", 1, a, son, "figur", (e, l[e]),
                  [[(a, l[a]), (t1, h[t1]), (b, l[b]), (t2, h[t2]), (e, l[e])],
                   [(t1, boyun(t1)), (son + 3, boyun(son + 3))]],
-                 boyun(son) + (boyun(b) - l[b]))
+                 boyun(son) + (boyun(b) - l[b]),
+                 etk=[(a, l[a], "Sol omuz"), (b, l[b], "Baş"), (e, l[e], "Sağ omuz")])
 
     # --- Trend çizgileri ve trend kırılımları ---
     def trend_hat(pivs, deger, yukari):
@@ -350,20 +380,40 @@ def sinyal(d, des):
     return karar, puan, nedenler
 
 
+ACC = "#3b4cca"  # formasyon rengi (Investing benzeri mavi)
+KUTU = ("üçgen", "kanal")
+
+
+def rgba(hx, a):
+    return f"rgba({int(hx[1:3], 16)},{int(hx[3:5], 16)},{int(hx[5:7], 16)},{a})"
+
+
+def alan(p):
+    cz = p["cizgiler"]
+    if p["tur"] == "Bayrak":
+        return cz[1] + cz[2][::-1]
+    if len(cz) >= 2 and (p["tur"] in ("Çift tepe", "Çift dip", "Üçlü tepe", "Üçlü dip", "Omuz-baş-omuz", "Ters omuz-baş-omuz")
+                         or any(k in p["tur"] for k in KUTU)):
+        return cz[0] + cz[1][::-1]
+    return None
+
+
 def grafik(d, des, ayar, anahtar):
     n = len(d)
+    zemin, yazi, izgara = ("#131722", "#d1d4dc", "#232838") if ayar["koyu"] else ("#ffffff", "#131722", "#eceff3")
     delta = d.index.to_series().diff().median()
 
     def ts(i):  # bar konumu -> zaman (geleceğe de uzatır)
         i = int(round(i))
-        return d.index[i] if i < n else d.index[-1] + delta * (i - (n - 1))
+        return d.index[max(i, 0)] if i < n else d.index[-1] + delta * (i - (n - 1))
 
     g = d.iloc[-GORUNUR:]
-    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.62, 0.19, 0.19], vertical_spacing=0.03)
-    fig.add_trace(go.Candlestick(x=g.index, open=g.Open, high=g.High, low=g.Low, close=g.Close, name="Fiyat"), 1, 1)
-
+    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.68, 0.16, 0.16], vertical_spacing=0.02)
+    fig.add_trace(go.Candlestick(x=g.index, open=g.Open, high=g.High, low=g.Low, close=g.Close, name="Fiyat",
+                                 increasing_line_color="#26a69a", increasing_fillcolor="#26a69a",
+                                 decreasing_line_color="#ef5350", decreasing_fillcolor="#ef5350"), 1, 1)
     if ayar["ma"]:
-        for ad, renk in (("SMA20", "#f5a623"), ("SMA50", "#4a90e2"), ("SMA200", "#9b59b6")):
+        for ad, renk in (("SMA20", "#f5a623"), ("SMA50", "#2962ff"), ("SMA200", "#9b59b6")):
             fig.add_trace(go.Scatter(x=g.index, y=g[ad], name=ad, line=dict(width=1.2, color=renk)), 1, 1)
     if ayar["bb"]:
         for ad in ("BB_UST", "BB_ALT"):
@@ -373,7 +423,6 @@ def grafik(d, des, ayar, anahtar):
     bas = n - GORUNUR
     gorunen = [p for p in des if p["son"] >= bas]
 
-    # İşaretler (mum ve kesişimler)
     if ayar["isaret"]:
         for yon, sembol, renk in ((1, "triangle-up", "#16a34a"), (-1, "triangle-down", "#dc2626")):
             ls = [p for p in gorunen if p["tip"] == "isaret" and p["yon"] == yon]
@@ -384,53 +433,78 @@ def grafik(d, des, ayar, anahtar):
                     text=[p["ad"] for p in ls], hoverinfo="text+x",
                     name="Mum/kesişim " + ("(yükseliş)" if yon > 0 else "(düşüş)")), 1, 1)
 
-    # Formasyon çizgileri ve hedefler (son 6 figür)
-    fg = [p for p in gorunen if p["tip"] == "figur"]
-    figurler = sorted([p for p in fg if p["grp"] == "geo"][-4:] + [p for p in fg if p["grp"] == "kirilim"][-3:]
-                      + [p for p in fg if p["grp"] == "trend"][-2:], key=lambda p: p["son"])
     if ayar["trend"]:
         ilk_t = True
         for p in [q for q in gorunen if q["tip"] == "trend"]:
             cz = p["cizgiler"][0]
             fig.add_trace(go.Scatter(x=[ts(i) for i, _ in cz], y=[y for _, y in cz], mode="lines",
-                                     line=dict(color="#16a34a" if p["yon"] > 0 else "#dc2626", width=1.6, dash="dot"),
+                                     line=dict(color="#16a34a" if p["yon"] > 0 else "#dc2626", width=1.6),
                                      text=p["ad"], hoverinfo="text", legendgroup="trend", name="Trend çizgileri",
                                      showlegend=ilk_t), 1, 1)
             ilk_t = False
+
+    fg = [p for p in gorunen if p["tip"] == "figur"]
+    figurler = sorted([p for p in fg if p["grp"] == "geo"][-4:] + [p for p in fg if p["grp"] == "kirilim"][-3:]
+                      + [p for p in fg if p["grp"] == "trend"][-2:], key=lambda p: p["son"])
     ilk_f = ilk_h = True
     for p in figurler:
-        renk = "#16a34a" if p["yon"] > 0 else "#dc2626" if p["yon"] < 0 else "#f59e0b"
         if ayar["figur"]:
-            for cz in p["cizgiler"]:
+            pg = alan(p)
+            if pg:
+                fig.add_trace(go.Scatter(x=[ts(i) for i, _ in pg], y=[y for _, y in pg], mode="lines", fill="toself",
+                                         fillcolor=rgba(ACC, 0.12), line=dict(width=0), hoverinfo="skip",
+                                         legendgroup="figur", showlegend=False), 1, 1)
+            for k, cz in enumerate(p["cizgiler"]):
+                nokta = k == 1 and (len(p["cizgiler"][0]) >= 3 or p["tur"] in ("Çift tepe", "Çift dip"))
                 fig.add_trace(go.Scatter(x=[ts(i) for i, _ in cz], y=[y for _, y in cz], mode="lines",
-                                         line=dict(color=renk, width=2), hoverinfo="skip", legendgroup="figur",
-                                         name="Formasyon çizgileri", showlegend=ilk_f), 1, 1)
+                                         line=dict(color=ACC, width=2, dash="dot" if nokta else "solid"),
+                                         hoverinfo="skip", legendgroup="figur", name="Formasyonlar", showlegend=ilk_f), 1, 1)
                 ilk_f = False
-            fig.add_trace(go.Scatter(x=[ts(p["isaret"][0])], y=[p["isaret"][1]], mode="markers+text",
-                                     text=[p["ad"]], textposition="top center" if p["yon"] < 0 else "bottom center",
-                                     marker=dict(size=8, color=renk), textfont=dict(color=renk, size=11),
-                                     hoverinfo="skip", legendgroup="figur", showlegend=False), 1, 1)
+            for i, y, txt in p["etk"]:  # Dip 1 / Tepe 2 kutuları
+                fig.add_annotation(x=ts(i), y=y, xref="x", yref="y", text=txt, showarrow=False,
+                                   yshift=-16 if p["yon"] > 0 else 16, bgcolor=ACC, borderpad=3,
+                                   font=dict(color="white", size=11))
+            ys = [y for cz in p["cizgiler"] for _, y in cz]
+            fig.add_annotation(x=ts((p["bas"] + p["son"]) / 2), y=max(ys), xref="x", yref="y", text=p["ad"],
+                               showarrow=False, yshift=20, bgcolor=rgba(ACC, 0.10), bordercolor=ACC, borderpad=3,
+                               font=dict(color=ACC, size=11))
         if ayar["hedef"] and p["hedef"] is not None:
             uzun = max(15, p["son"] - p["bas"])
-            hr = "#9ca3af" if p["ulasti"] else renk
-            etiket = f"{'✓ ' if p['ulasti'] else ''}Hedef {p['hedef']:,.2f}"
-            fig.add_trace(go.Scatter(x=[ts(p["son"]), ts(p["son"] + uzun)], y=[p["hedef"]] * 2, mode="lines+text",
-                                     text=["", etiket], textposition="top left", line=dict(color=hr, width=1.6, dash="dash"),
-                                     textfont=dict(color=hr, size=11), hoverinfo="skip", legendgroup="hedef",
-                                     name="Hedefler", showlegend=ilk_h), 1, 1)
+            hr = "#9ca3af" if p["ulasti"] else ACC
+            ref = float(d.Close.iloc[min(p["son"], n - 1)])
+            fig.add_trace(go.Scatter(x=[ts(p["son"]), ts(p["son"]), ts(p["son"] + uzun)], y=[ref, p["hedef"], p["hedef"]],
+                                     mode="lines", line=dict(color=hr, width=1.6, dash="dot"), hoverinfo="skip",
+                                     legendgroup="hedef", name="Hedefler", showlegend=ilk_h), 1, 1)
             ilk_h = False
+            fig.add_annotation(x=ts(p["son"] + uzun), y=p["hedef"], xref="x", yref="y", showarrow=False, xanchor="right",
+                               yshift=14 if p["yon"] >= 0 else -14, bgcolor=hr, borderpad=3, font=dict(color="white", size=11),
+                               text=f"{'✓ ' if p['ulasti'] else ''}Hedef {p['hedef']:,.2f} {'▲' if p['yon'] > 0 else '▼' if p['yon'] < 0 else ''}")
 
-    fig.add_trace(go.Scatter(x=g.index, y=g.RSI, name="RSI", line=dict(color="#e67e22")), 2, 1)
-    fig.add_hline(y=70, line_dash="dot", line_color="red", row=2, col=1)
-    fig.add_hline(y=30, line_dash="dot", line_color="green", row=2, col=1)
-    fig.add_trace(go.Bar(x=g.index, y=g.HIST, name="Histogram", marker_color=np.where(g.HIST >= 0, "#16a34a", "#dc2626")), 3, 1)
-    fig.add_trace(go.Scatter(x=g.index, y=g.MACD, name="MACD", line=dict(color="#4a90e2")), 3, 1)
-    fig.add_trace(go.Scatter(x=g.index, y=g.SINYAL, name="Sinyal", line=dict(color="#f5a623")), 3, 1)
+    # Güncel fiyat çizgisi ve etiketi
+    son_f = float(d.Close.iloc[-1])
+    renk_f = "#26a69a" if son_f >= float(d.Open.iloc[-1]) else "#ef5350"
+    fig.add_hline(y=son_f, line_dash="dot", line_color=renk_f, line_width=1, row=1, col=1)
+    fig.add_annotation(xref="paper", yref="y", x=1, y=son_f, text=f"{son_f:,.2f}", showarrow=False, xanchor="left",
+                       bgcolor=renk_f, borderpad=3, font=dict(color="white", size=12))
+    fig.add_annotation(xref="paper", yref="paper", x=0.003, y=1.0, xanchor="left", yanchor="top", showarrow=False,
+                       text=ayar["baslik"], font=dict(size=13, color=yazi), align="left")
 
-    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])], rangeslider_visible=False,
-                     range=[ts(max(bas, 0)), ts(n + 25)])
-    fig.update_layout(height=800, margin=dict(l=10, r=10, t=10, b=10), legend=dict(orientation="h", y=1.03),
-                      uirevision=anahtar)  # yenilemede zoom korunur
+    fig.add_trace(go.Scatter(x=g.index, y=g.RSI, name="RSI", line=dict(color="#e67e22", width=1.4)), 2, 1)
+    fig.add_hline(y=70, line_dash="dot", line_color="#ef5350", row=2, col=1)
+    fig.add_hline(y=30, line_dash="dot", line_color="#26a69a", row=2, col=1)
+    fig.add_trace(go.Bar(x=g.index, y=g.HIST, name="Histogram", marker_color=np.where(g.HIST >= 0, "#26a69a", "#ef5350")), 3, 1)
+    fig.add_trace(go.Scatter(x=g.index, y=g.MACD, name="MACD", line=dict(color="#2962ff", width=1.2)), 3, 1)
+    fig.add_trace(go.Scatter(x=g.index, y=g.SINYAL, name="Sinyal", line=dict(color="#f5a623", width=1.2)), 3, 1)
+
+    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])], rangeslider_visible=False, range=[ts(max(bas, 0)), ts(n + 25)],
+                     showgrid=True, gridcolor=izgara, showspikes=True, spikemode="across", spikethickness=1,
+                     spikedash="dot", spikecolor="#9ca3af", spikesnap="cursor")
+    fig.update_yaxes(side="right", showgrid=True, gridcolor=izgara, showspikes=True, spikemode="across",
+                     spikethickness=1, spikedash="dot", spikecolor="#9ca3af")
+    fig.update_layout(height=820, margin=dict(l=10, r=80, t=10, b=10), uirevision=anahtar, dragmode="pan",
+                      paper_bgcolor=zemin, plot_bgcolor=zemin, font=dict(color=yazi), hovermode="x",
+                      legend=dict(orientation="h", y=1.04, x=0.3, bgcolor="rgba(0,0,0,0)"),
+                      newshape=dict(line=dict(color=ACC, width=2)))
     return fig
 
 
@@ -439,7 +513,7 @@ st.markdown("#### 📈 Piyasa Takip")
 secim = st.radio("Varlık", list(VARLIKLAR), horizontal=True, label_visibility="collapsed", key="varlik")
 vade = st.radio("Zaman dilimi", list(TF), index=3, horizontal=True, label_visibility="collapsed", key="vade")
 
-k = st.columns([1, 1, 1, 1, 1, 1, 1.2])
+k = st.columns([1, 1, 1, 1, 1, 1, 1, 1.2])
 ayar = {
     "figur": k[0].toggle("Formasyonlar", True),
     "hedef": k[1].toggle("Hedefler", True),
@@ -447,8 +521,9 @@ ayar = {
     "isaret": k[3].toggle("Mum/kesişim işaretleri", True),
     "ma": k[4].toggle("Hareketli ort.", True),
     "bb": k[5].toggle("Bollinger", False),
+    "koyu": k[6].toggle("Koyu tema", False),
 }
-yen = k[6].selectbox("Yenileme", ["Kapalı", "15 sn", "30 sn", "60 sn"], index=2, label_visibility="collapsed")
+yen = k[7].selectbox("Yenileme", ["Kapalı", "15 sn", "30 sn", "60 sn"], index=2, label_visibility="collapsed")
 yenile = {"Kapalı": None, "15 sn": 15, "30 sn": 30, "60 sn": 60}[yen]
 
 tab1, tab2 = st.tabs(["Grafik", "Genel bakış"])
@@ -478,8 +553,11 @@ def panel():
         m[2].metric("Örnek stop (1.5×ATR)", f"{son - yon * 1.5 * atr:,.2f}")
         m[3].metric("Örnek hedef (3×ATR)", f"{son + yon * 3 * atr:,.2f}")
 
-    st.plotly_chart(grafik(d, des, ayar, f"{secim}{vade}"), use_container_width=True,
-                    config={"scrollZoom": True, "displaylogo": False})
+    baslik = (f"<b>{secim}</b> · {vade}   A {d.Open.iloc[-1]:,.2f}  Y {d.High.iloc[-1]:,.2f}  "
+              f"D {d.Low.iloc[-1]:,.2f}  K {son:,.2f} ({(son / onc - 1) * 100:+.2f}%)")
+    st.plotly_chart(grafik(d, des, dict(ayar, baslik=baslik), f"{secim}{vade}"), use_container_width=True,
+                    config={"scrollZoom": True, "displaylogo": False,
+                            "modeBarButtonsToAdd": ["drawline", "drawopenpath", "drawrect", "drawcircle", "eraseshape"]})
     st.caption(f"Son güncelleme {pd.Timestamp.now():%H:%M:%S}. Lejanttaki öğelere tıklayarak da gizleyebilirsiniz.")
 
     a, b = st.columns(2)
@@ -519,4 +597,3 @@ with tab2:
                     satirlar.append((ad, "-", "-", "veri yok", "veri yok"))
         st.dataframe(pd.DataFrame(satirlar, columns=["Varlık", "Fiyat", "Günlük %", "Kısa vade (1 saat)", "Uzun vade (günlük)"]),
                      hide_index=True, use_container_width=True)
-

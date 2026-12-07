@@ -24,10 +24,12 @@ GRUPLAR = {
 VARLIKLAR = {ad: sym for g in GRUPLAR.values() for ad, sym in g.items()}
 # ad: (yfinance aralığı, dönem, yeniden örnekleme)
 TF = {
-    "5 dk": ("5m", "60d", None), "15 dk": ("15m", "60d", None), "30 dk": ("30m", "60d", None),
+    "1 dk": ("1m", "7d", None), "5 dk": ("5m", "60d", None), "15 dk": ("15m", "60d", None), "30 dk": ("30m", "60d", None),
     "1 saat": ("1h", "730d", None), "4 saat": ("1h", "730d", "4h"),
     "Günlük": ("1d", "5y", None), "Haftalık": ("1wk", "10y", None), "Aylık": ("1mo", "max", None),
 }
+ARALIK_DK = {"1 dk": 1, "5 dk": 5, "15 dk": 15, "30 dk": 30, "1 saat": 60, "4 saat": 240, "Günlük": 1440,
+             "Haftalık": 10080, "Aylık": 43200}
 GORUNUR = 200  # grafikte gösterilen mum sayısı
 
 
@@ -45,17 +47,21 @@ def _indir(sembol, aralik, donem):
     return df[["Open", "High", "Low", "Close"]].dropna()
 
 
-@st.cache_data(ttl=20, show_spinner=False)
+def _oran(a_, b_):
+    a_, b_ = a_.align(b_, join="inner")
+    df = pd.DataFrame({"Open": a_.Open / b_.Open, "Close": a_.Close / b_.Close})
+    df["High"] = pd.concat([df.Open, df.Close, a_.High / b_.High], axis=1).max(axis=1)
+    df["Low"] = pd.concat([df.Open, df.Close, a_.Low / b_.Low], axis=1).min(axis=1)
+    return df[["Open", "High", "Low", "Close"]].dropna()
+
+
+@st.cache_data(ttl=10, show_spinner=False)
 def veri_al(sembol, tf):
     aralik, donem, ornek = TF[tf]
     if "/" in sembol:  # rasyo: ilk varlık / ikinci varlık
         s1, s2 = sembol.split("/")
         a_, b_ = _indir(s1, aralik, donem), _indir(s2, aralik, donem)
-        a_, b_ = a_.align(b_, join="inner")
-        df = pd.DataFrame({"Open": a_.Open / b_.Open, "Close": a_.Close / b_.Close})
-        df["High"] = pd.concat([df.Open, df.Close, a_.High / b_.High], axis=1).max(axis=1)
-        df["Low"] = pd.concat([df.Open, df.Close, a_.Low / b_.Low], axis=1).min(axis=1)
-        df = df[["Open", "High", "Low", "Close"]].dropna()
+        df = _oran(a_, b_)
     else:
         df = _indir(sembol, aralik, donem)
     if ornek:
@@ -496,24 +502,37 @@ def secili_pid():
 def grafik(d, des, ayar, anahtar):
     n = len(d)
     zemin, yazi, izgara = ("#131722", "#d1d4dc", "#232838") if ayar["koyu"] else ("#ffffff", "#131722", "#eceff3")
-    delta = d.index.to_series().diff().median()
 
-    def ts(i):  # bar konumu -> zaman (geleceğe de uzatır)
-        i = int(round(i))
-        return d.index[max(i, 0)] if i < n else d.index[-1] + delta * (i - (n - 1))
+    def ts(i):  # grafik takvim yerine bar sırasını kullanır; piyasa kapalıyken boşluk oluşmaz
+        return i
 
     g = d.iloc[-GORUNUR:]
-    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.68, 0.16, 0.16], vertical_spacing=0.02)
-    fig.add_trace(go.Candlestick(x=g.index, open=g.Open, high=g.High, low=g.Low, close=g.Close, name="Fiyat",
+    xg = np.arange(n - len(g), n)
+    vd = ayar.get("vade", "")
+    hb, tb = (("%d.%m.%Y", "%d.%m.%y") if vd in ("Günlük", "Haftalık") else ("%b %Y", "%b %Y") if vd == "Aylık"
+              else ("%d.%m.%Y %H:%M", "%d.%m %H:%M"))
+    zg = [t.strftime(hb) for t in g.index]
+    metin = [f"{z}<br>A {fmt(o_)}  Y {fmt(h_)}  D {fmt(l_)}  K {fmt(c_)}"
+             for z, o_, h_, l_, c_ in zip(zg, g.Open, g.High, g.Low, g.Close)]
+
+    def ht(ad):
+        return dict(customdata=zg, hovertemplate=f"%{{customdata}}<br>%{{y:,.2f}}<extra>{ad}</extra>")
+
+    alt = [k for k in ("rsi", "macd") if ayar[k]]
+    sat = {k: 2 + i for i, k in enumerate(alt)}
+    fig = make_subplots(rows=1 + len(alt), cols=1, shared_xaxes=True,
+                        row_heights=[1 - 0.16 * len(alt)] + [0.16] * len(alt), vertical_spacing=0.02)
+    yr = float(g.High.max() - g.Low.min())
+    fig.add_trace(go.Candlestick(x=xg, open=g.Open, high=g.High, low=g.Low, close=g.Close, name="Fiyat", text=metin, hoverinfo="text",
                                  increasing_line_color="#26a69a", increasing_fillcolor="#26a69a",
                                  decreasing_line_color="#ef5350", decreasing_fillcolor="#ef5350"), 1, 1)
     if ayar["ma"]:
         for ad, renk in (("SMA20", "#f5a623"), ("SMA50", "#2962ff"), ("SMA200", "#9b59b6")):
-            fig.add_trace(go.Scatter(x=g.index, y=g[ad], name=ad, line=dict(width=1.2, color=renk)), 1, 1)
+            fig.add_trace(go.Scatter(x=xg, y=g[ad], name=ad, line=dict(width=1.2, color=renk), **ht(ad)), 1, 1)
     if ayar["bb"]:
         for ad in ("BB_UST", "BB_ALT"):
-            fig.add_trace(go.Scatter(x=g.index, y=g[ad], name="Bollinger", legendgroup="bb", showlegend=(ad == "BB_UST"),
-                                     line=dict(width=0.8, dash="dot", color="gray")), 1, 1)
+            fig.add_trace(go.Scatter(x=xg, y=g[ad], name="Bollinger", legendgroup="bb", showlegend=(ad == "BB_UST"),
+                                     line=dict(width=0.8, dash="dot", color="gray"), **ht("Bollinger")), 1, 1)
 
     bas = n - GORUNUR
     gorunen = [p for p in des if p["son"] >= bas]
@@ -542,6 +561,7 @@ def grafik(d, des, ayar, anahtar):
     figurler = sorted([p for p in fg if p["grp"] == "geo"][-4:] + [p for p in fg if p["grp"] == "kirilim"][-3:]
                       + [p for p in fg if p["grp"] == "trend"][-2:], key=lambda p: p["son"])
     ilk_f = ilk_h = True
+    kullan = []
     for p in figurler:
         ak = pid_of(p) == ayar.get("sec")  # tıklanan formasyon
         if ayar["figur"]:
@@ -561,8 +581,11 @@ def grafik(d, des, ayar, anahtar):
                                    yshift=-16 if p["yon"] > 0 else 16, bgcolor=ACC, borderpad=3,
                                    font=dict(color="white", size=11))
             ys = [y for cz in p["cizgiler"] for _, y in cz]
-            fig.add_annotation(x=ts((p["bas"] + p["son"]) / 2), y=max(ys), xref="x", yref="y", text=p["ad"],
-                               showarrow=False, yshift=20, bgcolor=rgba(ACC, 0.10), bordercolor=ACC, borderpad=3,
+            xm, ym = (p["bas"] + p["son"]) / 2, max(ys)
+            cak = sum(1 for xo, yo in kullan if abs(xo - xm) < 30 and abs(yo - ym) < yr * 0.05)
+            kullan.append((xm, ym))
+            fig.add_annotation(x=ts(xm), y=ym, xref="x", yref="y", text=p["ad"],
+                               showarrow=False, yshift=20 + 24 * cak, bgcolor=rgba(ACC, 0.10), bordercolor=ACC, borderpad=3,
                                font=dict(color=ACC, size=11))
         if ayar["hedef"] and p["hedef"] is not None:
             uzun = max(15, p["son"] - p["bas"])
@@ -596,21 +619,30 @@ def grafik(d, des, ayar, anahtar):
     fig.add_annotation(xref="paper", yref="paper", x=0.003, y=1.0, xanchor="left", yanchor="top", showarrow=False,
                        text=ayar["baslik"], font=dict(size=13, color=yazi), align="left")
 
-    fig.add_trace(go.Scatter(x=g.index, y=g.RSI, name="RSI", line=dict(color="#e67e22", width=1.4)), 2, 1)
-    fig.add_hline(y=70, line_dash="dot", line_color="#ef5350", row=2, col=1)
-    fig.add_hline(y=30, line_dash="dot", line_color="#26a69a", row=2, col=1)
-    fig.add_trace(go.Bar(x=g.index, y=g.HIST, name="Histogram", marker_color=np.where(g.HIST >= 0, "#26a69a", "#ef5350")), 3, 1)
-    fig.add_trace(go.Scatter(x=g.index, y=g.MACD, name="MACD", line=dict(color="#2962ff", width=1.2)), 3, 1)
-    fig.add_trace(go.Scatter(x=g.index, y=g.SINYAL, name="Sinyal", line=dict(color="#f5a623", width=1.2)), 3, 1)
+    if ayar["rsi"]:
+        fig.add_trace(go.Scatter(x=xg, y=g.RSI, name="RSI", line=dict(color="#e67e22", width=1.4), **ht("RSI")), sat["rsi"], 1)
+        fig.add_hline(y=70, line_dash="dot", line_color="#ef5350", row=sat["rsi"], col=1)
+        fig.add_hline(y=30, line_dash="dot", line_color="#26a69a", row=sat["rsi"], col=1)
+        fig.update_yaxes(title_text="RSI", row=sat["rsi"], col=1)
+    if ayar["macd"]:
+        fig.add_trace(go.Bar(x=xg, y=g.HIST, name="Histogram", marker_color=np.where(g.HIST >= 0, "#26a69a", "#ef5350"),
+                             **ht("Histogram")), sat["macd"], 1)
+        fig.add_trace(go.Scatter(x=xg, y=g.MACD, name="MACD", line=dict(color="#2962ff", width=1.2), **ht("MACD")), sat["macd"], 1)
+        fig.add_trace(go.Scatter(x=xg, y=g.SINYAL, name="Sinyal", line=dict(color="#f5a623", width=1.2), **ht("Sinyal")), sat["macd"], 1)
+        fig.update_yaxes(title_text="MACD", row=sat["macd"], col=1)
 
-    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])], rangeslider_visible=False, range=[ts(max(bas, 0)), ts(n + 25)],
+    pos = list(range(max(bas, 0), n, max(1, GORUNUR // 8)))
+    fig.update_xaxes(tickmode="array", tickvals=pos, ticktext=[d.index[i].strftime(tb) for i in pos],
+                     rangeslider_visible=False, range=[ts(max(bas, 0)) - 1, ts(n + 25)],
                      showgrid=True, gridcolor=izgara, showspikes=True, spikemode="across", spikethickness=1,
                      spikedash="dot", spikecolor="#9ca3af", spikesnap="cursor")
     fig.update_yaxes(side="right", showgrid=True, gridcolor=izgara, showspikes=True, spikemode="across",
                      spikethickness=1, spikedash="dot", spikecolor="#9ca3af")
-    fig.update_layout(height=820, margin=dict(l=10, r=80, t=10, b=10), uirevision=anahtar, dragmode="pan",
+    fig.add_shape(type="rect", xref="paper", yref="paper", x0=0, y0=0, x1=1, y1=1, layer="above",
+                  fillcolor="rgba(0,0,0,0)", line=dict(color="#dc2626", width=4))
+    fig.update_layout(height=860, margin=dict(l=10, r=80, t=46, b=10), uirevision=anahtar, dragmode="pan",
                       paper_bgcolor=zemin, plot_bgcolor=zemin, font=dict(color=yazi), hovermode="closest", hoverdistance=25, clickmode="event+select",
-                      legend=dict(orientation="h", y=1.04, x=0.3, bgcolor="rgba(0,0,0,0)"),
+                      legend=dict(orientation="h", y=1.0, yanchor="bottom", x=0, bgcolor="rgba(0,0,0,0)", font=dict(size=11)),
                       newshape=dict(line=dict(color=ACC, width=2)))
     return fig
 
@@ -621,23 +653,26 @@ grup = st.radio("Grup", list(GRUPLAR), horizontal=True, label_visibility="collap
 secim = st.radio("Varlık", list(GRUPLAR[grup]), horizontal=True, label_visibility="collapsed", key=f"varlik_{grup}")
 vade = st.radio("Zaman dilimi", list(TF), index=3, horizontal=True, label_visibility="collapsed", key="vade")
 
-k = st.columns([1, 1, 1, 1, 1, 1, 1, 1.2])
+r1 = st.columns([1, 1, 1.1, 1.4, 1.2, 1.4, 1.5])
 ayar = {
-    "figur": k[0].toggle("Formasyonlar", True),
-    "hedef": k[1].toggle("Hedefler", True),
-    "trend": k[2].toggle("Trend çizgileri", True),
-    "isaret": k[3].toggle("Mum/kesişim işaretleri", True),
-    "ma": k[4].toggle("Hareketli ort.", True),
-    "bb": k[5].toggle("Bollinger", False),
-    "koyu": k[6].toggle("Koyu tema", False),
+    "figur": r1[0].toggle("Formasyonlar", True),
+    "hedef": r1[1].toggle("Hedefler", True),
+    "trend": r1[2].toggle("Trend çizgileri", True),
+    "isaret": r1[3].toggle("Mum/kesişim işaretleri", True),
 }
-yen = k[7].selectbox("Yenileme", ["Kapalı", "15 sn", "30 sn", "60 sn"], index=2, label_visibility="collapsed")
-yenile = {"Kapalı": None, "15 sn": 15, "30 sn": 30, "60 sn": 60}[yen]
+FIL = {"devam": r1[4].toggle("🔵 Devam eden", True), "ulasti": r1[5].toggle("✅ Hedefe ulaşan", True),
+       "basarisiz": r1[6].toggle("❌ Gerçekleşmeyen", True)}
+r2 = st.columns([1.1, 1, 1.1, 1.1, 1, 1.3])
+ayar.update({
+    "ma": r2[0].toggle("Hareketli ort.", True),
+    "bb": r2[1].toggle("Bollinger", False),
+    "rsi": r2[2].toggle("RSI paneli", False),
+    "macd": r2[3].toggle("MACD paneli", False),
+    "koyu": r2[4].toggle("Koyu tema", False),
+})
+yen = r2[5].selectbox("Yenileme", ["Kapalı", "10 sn", "15 sn", "30 sn", "60 sn"], index=3, label_visibility="collapsed")
+yenile = {"Kapalı": None, "10 sn": 10, "15 sn": 15, "30 sn": 30, "60 sn": 60}[yen]
 
-f1, f2, f3, _ = st.columns([1.2, 1.5, 1.6, 4])
-FIL = {"devam": f1.toggle("🔵 Devam eden", True), "ulasti": f2.toggle("✅ Hedefe ulaşan", True),
-       "basarisiz": f3.toggle("❌ Gerçekleşmeyen", True)}
-ayar["fil"] = FIL
 
 tab1, tab2 = st.tabs(["Grafik", "Genel bakış"])
 
@@ -668,6 +703,12 @@ def panel():
 
     baslik = (f"<b>{secim}</b> · {vade}   A {fmt(d.Open.iloc[-1])}  Y {fmt(d.High.iloc[-1])}  "
               f"D {fmt(d.Low.iloc[-1])}  K {fmt(son)} ({(son / onc - 1) * 100:+.2f}%)")
+    son_t = d.index[-1]
+    yas = (pd.Timestamp.now(tz=son_t.tz) if son_t.tzinfo else pd.Timestamp.now()) - son_t
+    gecik = int(yas.total_seconds() / 60) - ARALIK_DK[vade]
+    st.caption(f"📡 Veri: Yahoo Finance · Son mum: {son_t:%d.%m %H:%M} · "
+               + (f"⚠️ yaklaşık {gecik} dk eski (piyasa kapalı olabilir ya da veri gecikmeli)"
+                  if ARALIK_DK[vade] < 1440 and gecik > 3 else "güncel ✓"))
     sayi = {k: sum(1 for q in des if q["tip"] == "figur" and q["durum"] == k and q["son"] >= len(d) - GORUNUR) for k in DURUM_AD}
     st.caption(f"Grafikteki formasyonlar: 🔵 {sayi['devam']} devam eden · ✅ {sayi['ulasti']} hedefe ulaşan · ❌ {sayi['basarisiz']} gerçekleşmeyen")
     if grup == "Rasyo":
@@ -675,7 +716,7 @@ def panel():
         st.caption(f"{secim} rasyosu yükselirse {a_ad.lower()} {b_ad.lower()} karşısında güçlenir. Sinyaldeki AL, rasyonun "
                    f"yükselmesi (altın lehine), SAT ise düşmesi demektir. Bu bir tek varlığı al/sat önerisi değildir.")
     sec = secili_pid()
-    st.plotly_chart(grafik(d, des, dict(ayar, baslik=baslik, sec=sec), f"{secim}{vade}"), use_container_width=True,
+    st.plotly_chart(grafik(d, des, dict(ayar, baslik=baslik, sec=sec, vade=vade), f"{secim}{vade}"), use_container_width=True,
                     on_select="rerun", selection_mode="points", key="grafik_secim",
                     config={"scrollZoom": True, "displaylogo": False,
                             "modeBarButtonsToAdd": ["drawline", "drawopenpath", "drawrect", "drawcircle", "eraseshape"]})

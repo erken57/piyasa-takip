@@ -14,6 +14,8 @@ from plotly.subplots import make_subplots
 GRUPLAR = {
     "Emtia": {"Altın": "GC=F", "Gümüş": "SI=F", "Paladyum": "PA=F", "Platin": "PL=F",
               "Bakır": "HG=F", "WTI Petrol": "CL=F", "Brent": "BZ=F"},
+    "Rasyo": {"Altın/Gümüş": "GC=F/SI=F", "Altın/Platin": "GC=F/PL=F",
+              "Altın/Paladyum": "GC=F/PA=F", "Altın/Bakır": "GC=F/HG=F"},
     "Endeks": {"S&P 500": "^GSPC", "Nasdaq 100": "^NDX", "DAX": "^GDAXI", "BIST 100": "XU100.IS"},
     "Parite": {"EUR/USD": "EURUSD=X", "GBP/USD": "GBPUSD=X", "USD/JPY": "JPY=X", "USD/CHF": "CHF=X",
                "AUD/USD": "AUDUSD=X", "USD/CAD": "CAD=X", "NZD/USD": "NZDUSD=X", "EUR/GBP": "EURGBP=X",
@@ -36,13 +38,26 @@ def fmt(x):  # pariteler için 4, diğerleri için 2 ondalık
 st.set_page_config(page_title="Piyasa Takip", layout="wide")
 
 
-@st.cache_data(ttl=20, show_spinner=False)
-def veri_al(sembol, tf):
-    aralik, donem, ornek = TF[tf]
+def _indir(sembol, aralik, donem):
     df = yf.download(sembol, interval=aralik, period=donem, progress=False, auto_adjust=True)
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
-    df = df[["Open", "High", "Low", "Close"]].dropna()
+    return df[["Open", "High", "Low", "Close"]].dropna()
+
+
+@st.cache_data(ttl=20, show_spinner=False)
+def veri_al(sembol, tf):
+    aralik, donem, ornek = TF[tf]
+    if "/" in sembol:  # rasyo: ilk varlık / ikinci varlık
+        s1, s2 = sembol.split("/")
+        a_, b_ = _indir(s1, aralik, donem), _indir(s2, aralik, donem)
+        a_, b_ = a_.align(b_, join="inner")
+        df = pd.DataFrame({"Open": a_.Open / b_.Open, "Close": a_.Close / b_.Close})
+        df["High"] = pd.concat([df.Open, df.Close, a_.High / b_.High], axis=1).max(axis=1)
+        df["Low"] = pd.concat([df.Open, df.Close, a_.Low / b_.Low], axis=1).min(axis=1)
+        df = df[["Open", "High", "Low", "Close"]].dropna()
+    else:
+        df = _indir(sembol, aralik, donem)
     if ornek:
         df = df.resample(ornek).agg({"Open": "first", "High": "max", "Low": "min", "Close": "last"}).dropna()
     return df
@@ -655,6 +670,10 @@ def panel():
               f"D {fmt(d.Low.iloc[-1])}  K {fmt(son)} ({(son / onc - 1) * 100:+.2f}%)")
     sayi = {k: sum(1 for q in des if q["tip"] == "figur" and q["durum"] == k and q["son"] >= len(d) - GORUNUR) for k in DURUM_AD}
     st.caption(f"Grafikteki formasyonlar: 🔵 {sayi['devam']} devam eden · ✅ {sayi['ulasti']} hedefe ulaşan · ❌ {sayi['basarisiz']} gerçekleşmeyen")
+    if grup == "Rasyo":
+        a_ad, b_ad = secim.split("/")
+        st.caption(f"{secim} rasyosu yükselirse {a_ad.lower()} {b_ad.lower()} karşısında güçlenir. Sinyaldeki AL, rasyonun "
+                   f"yükselmesi (altın lehine), SAT ise düşmesi demektir. Bu bir tek varlığı al/sat önerisi değildir.")
     sec = secili_pid()
     st.plotly_chart(grafik(d, des, dict(ayar, baslik=baslik, sec=sec), f"{secim}{vade}"), use_container_width=True,
                     on_select="rerun", selection_mode="points", key="grafik_secim",

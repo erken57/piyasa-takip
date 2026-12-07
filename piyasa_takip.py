@@ -11,12 +11,15 @@ import streamlit as st
 import yfinance as yf
 from plotly.subplots import make_subplots
 
-VARLIKLAR = {
-    "Altın": "GC=F", "Gümüş": "SI=F", "Paladyum": "PA=F", "Platin": "PL=F",
-    "Bakır": "HG=F", "WTI Petrol": "CL=F", "Brent": "BZ=F",
-    "S&P 500": "^GSPC", "Nasdaq 100": "^NDX", "DAX": "^GDAXI",
-    "BIST 100": "XU100.IS", "USD/TRY": "TRY=X",
+GRUPLAR = {
+    "Emtia": {"Altın": "GC=F", "Gümüş": "SI=F", "Paladyum": "PA=F", "Platin": "PL=F",
+              "Bakır": "HG=F", "WTI Petrol": "CL=F", "Brent": "BZ=F"},
+    "Endeks": {"S&P 500": "^GSPC", "Nasdaq 100": "^NDX", "DAX": "^GDAXI", "BIST 100": "XU100.IS"},
+    "Parite": {"EUR/USD": "EURUSD=X", "GBP/USD": "GBPUSD=X", "USD/JPY": "JPY=X", "USD/CHF": "CHF=X",
+               "AUD/USD": "AUDUSD=X", "USD/CAD": "CAD=X", "NZD/USD": "NZDUSD=X", "EUR/GBP": "EURGBP=X",
+               "EUR/JPY": "EURJPY=X", "EUR/TRY": "EURTRY=X", "USD/TRY": "TRY=X"},
 }
+VARLIKLAR = {ad: sym for g in GRUPLAR.values() for ad, sym in g.items()}
 # ad: (yfinance aralığı, dönem, yeniden örnekleme)
 TF = {
     "5 dk": ("5m", "60d", None), "15 dk": ("15m", "60d", None), "30 dk": ("30m", "60d", None),
@@ -24,6 +27,11 @@ TF = {
     "Günlük": ("1d", "5y", None), "Haftalık": ("1wk", "10y", None), "Aylık": ("1mo", "max", None),
 }
 GORUNUR = 200  # grafikte gösterilen mum sayısı
+
+
+def fmt(x):  # pariteler için 4, diğerleri için 2 ondalık
+    return f"{x:,.4f}" if abs(x) < 10 else f"{x:,.2f}"
+
 
 st.set_page_config(page_title="Piyasa Takip", layout="wide")
 
@@ -340,13 +348,24 @@ def formasyonlar(d, w=5):
             break
         i += atla
 
-    # Hedefe ulaşıldı mı?
+    # Durum: hedefe ulaştı mı, formasyon bozuldu mu, yoksa sürüyor mu?
     for p in out:
-        if p["hedef"] is not None and p["son"] + 1 < n:
-            if p["yon"] < 0:
-                p["ulasti"] = bool(l[p["son"] + 1:].min() <= p["hedef"])
-            else:
-                p["ulasti"] = bool(h[p["son"] + 1:].max() >= p["hedef"])
+        p["durum"] = "devam"
+        if p["hedef"] is None or p["yon"] == 0 or p["son"] + 1 >= n:
+            continue
+        k0, yon = p["son"] + 1, p["yon"]
+        if p["grp"] == "kirilim" and p["cizgiler"]:
+            stop = p["cizgiler"][0][0][1]  # kırılan seviyenin geri kaybı = başarısız kırılım
+        else:
+            stop = l[p["bas"]:p["son"] + 1].min() if yon > 0 else h[p["bas"]:p["son"] + 1].max()
+        hj = np.where((h[k0:] >= p["hedef"]) if yon > 0 else (l[k0:] <= p["hedef"]))[0]
+        sj = np.where((c[k0:] < stop) if yon > 0 else (c[k0:] > stop))[0]
+        ht, st_ = (hj[0] if len(hj) else None), (sj[0] if len(sj) else None)
+        if ht is not None and (st_ is None or ht <= st_):
+            p["durum"] = "ulasti"
+        elif st_ is not None:
+            p["durum"] = "basarisiz"
+        p["ulasti"] = p["durum"] == "ulasti"
     return sorted(out, key=lambda p: p["son"])
 
 
@@ -398,6 +417,67 @@ def alan(p):
     return None
 
 
+DURUM_AD = {"devam": "Devam ediyor", "ulasti": "Hedefe ulaştı ✓", "basarisiz": "Gerçekleşmedi ✗"}
+
+ACIKLAMA = {
+    "kırılımı": "Son 20 barlık fiyat aralığının yüksekliği, kırılım yönünde ölçülür.",
+    "tepe": "Boyun çizgisi aşağı kırılırsa formasyonun yüksekliği kadar düşüş beklenir.",
+    "dip": "Boyun çizgisi yukarı kırılırsa formasyonun yüksekliği kadar yükseliş beklenir.",
+    "omuz": "Boyun çizgisi kırılırsa baş ile boyun çizgisi arasındaki mesafe kadar hareket beklenir.",
+    "üçgen": "Üçgenin en geniş yüksekliği, kırılım yönünde ölçülür.",
+    "kanal": "Kanal kırılırsa kanal genişliği kadar hareket beklenir.",
+    "bayrak": "Bayrak direğinin boyu, kırılım noktasından devam yönünde ölçülür.",
+}
+
+
+def pid_of(p):
+    return f"{p['tur']}|{p['bas']}|{p['son']}"
+
+
+def aciklama(p):
+    ad = (p["tur"] + " " + p["ad"]).lower()
+    for k, v in ACIKLAMA.items():
+        if k in ad:
+            return v
+    return ""
+
+
+def yogun(cz):
+    """Çizgi üzerine her bara bir tıklanabilir nokta koyar."""
+    pts = []
+    for (x0, y0), (x1, y1) in zip(cz[:-1], cz[1:]):
+        for t in np.linspace(0, 1, max(3, int(abs(x1 - x0))), endpoint=False):
+            pts.append((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t))
+    pts.append(cz[-1])
+    return pts
+
+
+def tutamak(fig, noktalar, p, ts, metin):
+    """Görünmez ama tıklanabilir/üzerine gelinebilir noktalar."""
+    sabit = dict(marker=dict(opacity=0.01))
+    fig.add_trace(go.Scatter(
+        x=[ts(i) for i, _ in noktalar], y=[y for _, y in noktalar], mode="markers",
+        marker=dict(size=14, opacity=0.01, color=ACC), customdata=[pid_of(p)] * len(noktalar),
+        hovertemplate=f"<b>{p['ad']}</b><br>{metin}<br>Tıkla: formasyonu vurgula<extra></extra>",
+        showlegend=False, selected=sabit, unselected=sabit), 1, 1)
+
+
+def secili_pid():
+    try:
+        pts = st.session_state["grafik_secim"]["selection"]["points"]
+    except Exception:
+        return None
+    if not pts:
+        st.session_state.pop("yoksay", None)
+    for pt in pts:
+        v = pt.get("customdata")
+        if isinstance(v, (list, tuple)):
+            v = v[0] if v else None
+        if isinstance(v, str) and v != st.session_state.get("yoksay"):
+            return v
+    return None
+
+
 def grafik(d, des, ayar, anahtar):
     n = len(d)
     zemin, yazi, izgara = ("#131722", "#d1d4dc", "#232838") if ayar["koyu"] else ("#ffffff", "#131722", "#eceff3")
@@ -443,21 +523,22 @@ def grafik(d, des, ayar, anahtar):
                                      showlegend=ilk_t), 1, 1)
             ilk_t = False
 
-    fg = [p for p in gorunen if p["tip"] == "figur"]
+    fg = [p for p in gorunen if p["tip"] == "figur" and ayar["fil"][p["durum"]]]
     figurler = sorted([p for p in fg if p["grp"] == "geo"][-4:] + [p for p in fg if p["grp"] == "kirilim"][-3:]
                       + [p for p in fg if p["grp"] == "trend"][-2:], key=lambda p: p["son"])
     ilk_f = ilk_h = True
     for p in figurler:
+        ak = pid_of(p) == ayar.get("sec")  # tıklanan formasyon
         if ayar["figur"]:
             pg = alan(p)
             if pg:
                 fig.add_trace(go.Scatter(x=[ts(i) for i, _ in pg], y=[y for _, y in pg], mode="lines", fill="toself",
-                                         fillcolor=rgba(ACC, 0.12), line=dict(width=0), hoverinfo="skip",
+                                         fillcolor=rgba(ACC, 0.28 if ak else 0.12), line=dict(width=0), hoverinfo="skip",
                                          legendgroup="figur", showlegend=False), 1, 1)
             for k, cz in enumerate(p["cizgiler"]):
                 nokta = k == 1 and (len(p["cizgiler"][0]) >= 3 or p["tur"] in ("Çift tepe", "Çift dip"))
                 fig.add_trace(go.Scatter(x=[ts(i) for i, _ in cz], y=[y for _, y in cz], mode="lines",
-                                         line=dict(color=ACC, width=2, dash="dot" if nokta else "solid"),
+                                         line=dict(color=ACC, width=6 if ak else 2, dash="dot" if nokta else "solid"),
                                          hoverinfo="skip", legendgroup="figur", name="Formasyonlar", showlegend=ilk_f), 1, 1)
                 ilk_f = False
             for i, y, txt in p["etk"]:  # Dip 1 / Tepe 2 kutuları
@@ -470,21 +551,32 @@ def grafik(d, des, ayar, anahtar):
                                font=dict(color=ACC, size=11))
         if ayar["hedef"] and p["hedef"] is not None:
             uzun = max(15, p["son"] - p["bas"])
-            hr = "#9ca3af" if p["ulasti"] else ACC
+            hr = "#9ca3af" if p["durum"] != "devam" else ACC
             ref = float(d.Close.iloc[min(p["son"], n - 1)])
             fig.add_trace(go.Scatter(x=[ts(p["son"]), ts(p["son"]), ts(p["son"] + uzun)], y=[ref, p["hedef"], p["hedef"]],
-                                     mode="lines", line=dict(color=hr, width=1.6, dash="dot"), hoverinfo="skip",
+                                     mode="lines", line=dict(color=hr, width=4 if ak else 1.6, dash="dot"), hoverinfo="skip",
                                      legendgroup="hedef", name="Hedefler", showlegend=ilk_h), 1, 1)
             ilk_h = False
             fig.add_annotation(x=ts(p["son"] + uzun), y=p["hedef"], xref="x", yref="y", showarrow=False, xanchor="right",
                                yshift=14 if p["yon"] >= 0 else -14, bgcolor=hr, borderpad=3, font=dict(color="white", size=11),
-                               text=f"{'✓ ' if p['ulasti'] else ''}Hedef {p['hedef']:,.2f} {'▲' if p['yon'] > 0 else '▼' if p['yon'] < 0 else ''}")
+                               text=f"{'✓ ' if p['durum'] == 'ulasti' else '✗ ' if p['durum'] == 'basarisiz' else ''}Hedef {fmt(p['hedef'])} {'▲' if p['yon'] > 0 else '▼' if p['yon'] < 0 else ''}")
+
+    # Tıklanabilir alanlar: formasyon çizgileri ve hedef çizgisi
+    for p in figurler:
+        if ayar["figur"]:
+            for cz in p["cizgiler"]:
+                tutamak(fig, yogun(cz), p, ts, "Formasyon çizgisi")
+        if ayar["hedef"] and p["hedef"] is not None:
+            uzun = max(15, p["son"] - p["bas"])
+            ref = float(d.Close.iloc[min(p["son"], n - 1)])
+            tutamak(fig, yogun([(p["son"], ref), (p["son"], p["hedef"]), (p["son"] + uzun, p["hedef"])]), p, ts,
+                    f"Hedef {fmt(p['hedef'])}")
 
     # Güncel fiyat çizgisi ve etiketi
     son_f = float(d.Close.iloc[-1])
     renk_f = "#26a69a" if son_f >= float(d.Open.iloc[-1]) else "#ef5350"
     fig.add_hline(y=son_f, line_dash="dot", line_color=renk_f, line_width=1, row=1, col=1)
-    fig.add_annotation(xref="paper", yref="y", x=1, y=son_f, text=f"{son_f:,.2f}", showarrow=False, xanchor="left",
+    fig.add_annotation(xref="paper", yref="y", x=1, y=son_f, text=f"{fmt(son_f)}", showarrow=False, xanchor="left",
                        bgcolor=renk_f, borderpad=3, font=dict(color="white", size=12))
     fig.add_annotation(xref="paper", yref="paper", x=0.003, y=1.0, xanchor="left", yanchor="top", showarrow=False,
                        text=ayar["baslik"], font=dict(size=13, color=yazi), align="left")
@@ -502,7 +594,7 @@ def grafik(d, des, ayar, anahtar):
     fig.update_yaxes(side="right", showgrid=True, gridcolor=izgara, showspikes=True, spikemode="across",
                      spikethickness=1, spikedash="dot", spikecolor="#9ca3af")
     fig.update_layout(height=820, margin=dict(l=10, r=80, t=10, b=10), uirevision=anahtar, dragmode="pan",
-                      paper_bgcolor=zemin, plot_bgcolor=zemin, font=dict(color=yazi), hovermode="x",
+                      paper_bgcolor=zemin, plot_bgcolor=zemin, font=dict(color=yazi), hovermode="closest", hoverdistance=25, clickmode="event+select",
                       legend=dict(orientation="h", y=1.04, x=0.3, bgcolor="rgba(0,0,0,0)"),
                       newshape=dict(line=dict(color=ACC, width=2)))
     return fig
@@ -510,7 +602,8 @@ def grafik(d, des, ayar, anahtar):
 
 # ------------------------------------------------------------------ ARAYÜZ (hepsi grafiğin üstünde)
 st.markdown("#### 📈 Piyasa Takip")
-secim = st.radio("Varlık", list(VARLIKLAR), horizontal=True, label_visibility="collapsed", key="varlik")
+grup = st.radio("Grup", list(GRUPLAR), horizontal=True, label_visibility="collapsed", key="grup")
+secim = st.radio("Varlık", list(GRUPLAR[grup]), horizontal=True, label_visibility="collapsed", key=f"varlik_{grup}")
 vade = st.radio("Zaman dilimi", list(TF), index=3, horizontal=True, label_visibility="collapsed", key="vade")
 
 k = st.columns([1, 1, 1, 1, 1, 1, 1, 1.2])
@@ -525,6 +618,11 @@ ayar = {
 }
 yen = k[7].selectbox("Yenileme", ["Kapalı", "15 sn", "30 sn", "60 sn"], index=2, label_visibility="collapsed")
 yenile = {"Kapalı": None, "15 sn": 15, "30 sn": 30, "60 sn": 60}[yen]
+
+f1, f2, f3, _ = st.columns([1.2, 1.5, 1.6, 4])
+FIL = {"devam": f1.toggle("🔵 Devam eden", True), "ulasti": f2.toggle("✅ Hedefe ulaşan", True),
+       "basarisiz": f3.toggle("❌ Gerçekleşmeyen", True)}
+ayar["fil"] = FIL
 
 tab1, tab2 = st.tabs(["Grafik", "Genel bakış"])
 
@@ -546,18 +644,32 @@ def panel():
     atr = d.ATR.iloc[-1]
 
     m = st.columns(4)
-    m[0].metric(secim, f"{son:,.2f}", f"{(son / onc - 1) * 100:+.2f}%")
+    m[0].metric(secim, f"{fmt(son)}", f"{(son / onc - 1) * 100:+.2f}%")
     m[1].metric("Sinyal", karar, f"puan {puan:+.1f}")
     if puan != 0:
         yon = 1 if puan > 0 else -1
-        m[2].metric("Örnek stop (1.5×ATR)", f"{son - yon * 1.5 * atr:,.2f}")
-        m[3].metric("Örnek hedef (3×ATR)", f"{son + yon * 3 * atr:,.2f}")
+        m[2].metric("Örnek stop (1.5×ATR)", f"{fmt(son - yon * 1.5 * atr)}")
+        m[3].metric("Örnek hedef (3×ATR)", f"{fmt(son + yon * 3 * atr)}")
 
-    baslik = (f"<b>{secim}</b> · {vade}   A {d.Open.iloc[-1]:,.2f}  Y {d.High.iloc[-1]:,.2f}  "
-              f"D {d.Low.iloc[-1]:,.2f}  K {son:,.2f} ({(son / onc - 1) * 100:+.2f}%)")
-    st.plotly_chart(grafik(d, des, dict(ayar, baslik=baslik), f"{secim}{vade}"), use_container_width=True,
+    baslik = (f"<b>{secim}</b> · {vade}   A {fmt(d.Open.iloc[-1])}  Y {fmt(d.High.iloc[-1])}  "
+              f"D {fmt(d.Low.iloc[-1])}  K {fmt(son)} ({(son / onc - 1) * 100:+.2f}%)")
+    sayi = {k: sum(1 for q in des if q["tip"] == "figur" and q["durum"] == k and q["son"] >= len(d) - GORUNUR) for k in DURUM_AD}
+    st.caption(f"Grafikteki formasyonlar: 🔵 {sayi['devam']} devam eden · ✅ {sayi['ulasti']} hedefe ulaşan · ❌ {sayi['basarisiz']} gerçekleşmeyen")
+    sec = secili_pid()
+    st.plotly_chart(grafik(d, des, dict(ayar, baslik=baslik, sec=sec), f"{secim}{vade}"), use_container_width=True,
+                    on_select="rerun", selection_mode="points", key="grafik_secim",
                     config={"scrollZoom": True, "displaylogo": False,
                             "modeBarButtonsToAdd": ["drawline", "drawopenpath", "drawrect", "drawcircle", "eraseshape"]})
+    pp = next((q for q in des if pid_of(q) == sec), None) if sec else None
+    if pp:
+        b1, b2 = st.columns([6, 1])
+        yon_t = "Yükseliş 🟢" if pp["yon"] > 0 else "Düşüş 🔴" if pp["yon"] < 0 else "Nötr 🟠"
+        hedef_t = f"Hedef **{fmt(pp['hedef'])}** ({DURUM_AD[pp['durum']].lower()})" if pp["hedef"] is not None else "Hedef yok (kırılım bekleniyor)"
+        b1.info(f"**{pp['ad']}** · {yon_t} · {hedef_t} · Başlangıç {d.index[pp['bas']]:%d.%m %H:%M} · "
+                f"Onay {d.index[pp['son']]:%d.%m %H:%M}\n\n{aciklama(pp)}")
+        if b2.button("Seçimi kaldır"):
+            st.session_state["yoksay"] = sec
+            st.rerun(scope="fragment")
     st.caption(f"Son güncelleme {pd.Timestamp.now():%H:%M:%S}. Lejanttaki öğelere tıklayarak da gizleyebilirsiniz.")
 
     a, b = st.columns(2)
@@ -567,12 +679,12 @@ def panel():
             st.write(x)
     with b:
         st.subheader("Son formasyonlar")
-        fg = [p for p in des if p["tip"] == "figur"][-8:][::-1]
+        fg = [p for p in des if p["tip"] == "figur" and FIL[p["durum"]]][-8:][::-1]
         if fg:
             st.dataframe(pd.DataFrame(
                 [(d.index[p["son"]].strftime("%d.%m %H:%M"), p["ad"], "Yükseliş 🟢" if p["yon"] > 0 else "Düşüş 🔴" if p["yon"] < 0 else "Nötr 🟠",
-                  f"{p['hedef']:,.2f}" if p["hedef"] is not None else "-",
-                  "-" if p["hedef"] is None else "Ulaşıldı ✓" if p["ulasti"] else "Aktif") for p in fg],
+                  f"{fmt(p['hedef'])}" if p["hedef"] is not None else "-",
+                  DURUM_AD[p["durum"]]) for p in fg],
                 columns=["Zaman", "Formasyon", "Yön", "Hedef", "Durum"]), hide_index=True, use_container_width=True)
         else:
             st.write("Formasyon bulunamadı.")
@@ -591,7 +703,7 @@ with tab2:
                     kv, uv = gostergeler(veri_al(sym, "1 saat")), gostergeler(veri_al(sym, "Günlük"))
                     kk, kp, _ = sinyal(kv, formasyonlar(kv))
                     uk, up_, _ = sinyal(uv, formasyonlar(uv))
-                    satirlar.append((ad, f"{uv.Close.iloc[-1]:,.2f}", f"{(uv.Close.iloc[-1] / uv.Close.iloc[-2] - 1) * 100:+.2f}%",
+                    satirlar.append((ad, f"{fmt(uv.Close.iloc[-1])}", f"{(uv.Close.iloc[-1] / uv.Close.iloc[-2] - 1) * 100:+.2f}%",
                                      f"{kk} ({kp:+.1f})", f"{uk} ({up_:+.1f})"))
                 except Exception:
                     satirlar.append((ad, "-", "-", "veri yok", "veri yok"))

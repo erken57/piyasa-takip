@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 import yfinance as yf
 from plotly.subplots import make_subplots
 
@@ -438,6 +439,190 @@ def alan(p):
     return None
 
 
+CAPRAZ_JS = """
+<script>
+(function () {
+  var TOKEN = String(Math.random());
+  var P, doc;
+  try { P = window.parent; doc = P.document; doc.body; } catch (e) { return; }
+
+  // ---------- Stil ve tam ekran düğmesi ----------
+  var css = doc.getElementById('xh-css');
+  if (!css) { css = doc.createElement('style'); css.id = 'xh-css'; doc.head.appendChild(css); }
+  css.textContent =
+    '.js-plotly-plot{touch-action:pan-y;}' +
+    'body.xh-tam header[data-testid="stHeader"]{display:none!important;}' +
+    'body.xh-tam [data-testid="stSidebar"]{display:none!important;}' +
+    'body.xh-tam [data-testid="stMainBlockContainer"],body.xh-tam .block-container{padding:0.5rem 0.75rem!important;max-width:100%!important;}' +
+    '#xh-tam-btn{position:fixed;top:68px;right:16px;z-index:100000;background:#131722;color:#fff;border:0;' +
+    'border-radius:6px;padding:6px 10px;font:600 12px sans-serif;cursor:pointer;opacity:.9;box-shadow:0 1px 4px rgba(0,0,0,.4);}' +
+    'body.xh-tam #xh-tam-btn{top:10px;}';
+  var btn = doc.getElementById('xh-tam-btn');
+  if (!btn) { btn = doc.createElement('button'); btn.id = 'xh-tam-btn'; doc.body.appendChild(btn); }
+  btn.textContent = doc.body.classList.contains('xh-tam') ? '\u2715 Kapat' : '\u2922 Tam ekran';
+  function boyutla() { setTimeout(function () { try { P.dispatchEvent(new P.Event('resize')); } catch (e) {} }, 250); }
+  btn.onclick = function () {
+    var ac = !doc.body.classList.contains('xh-tam');
+    doc.body.classList.toggle('xh-tam', ac);
+    btn.textContent = ac ? '\u2715 Kapat' : '\u2922 Tam ekran';
+    try {
+      if (ac && doc.documentElement.requestFullscreen) doc.documentElement.requestFullscreen();
+      if (!ac && doc.fullscreenElement && doc.exitFullscreen) doc.exitFullscreen();
+    } catch (e) {}
+    boyutla();
+  };
+  doc.onfullscreenchange = function () {
+    if (!doc.fullscreenElement && doc.body.classList.contains('xh-tam')) {
+      doc.body.classList.remove('xh-tam'); btn.textContent = '\u2922 Tam ekran'; boyutla();
+    }
+  };
+
+  // ---------- Grafik dışına tıklayınca formasyon seçimini kaldır ----------
+  function kaldirDugmesi() {
+    var l = doc.querySelectorAll('button');
+    for (var i = 0; i < l.length; i++) if ((l[i].textContent || '').indexOf('Seçimi kaldır') >= 0) return l[i];
+    return null;
+  }
+  if (doc._xhClick) doc.removeEventListener('click', doc._xhClick, true);
+  doc._xhClick = function (ev) {
+    try {
+      var t = ev.target;
+      if (t.closest && (t.closest('.js-plotly-plot') || t.closest('[data-testid="stAlert"]') || t.closest('#xh-tam-btn'))) return;
+      var k = kaldirDugmesi();
+      if (!k || k.contains(t)) return;
+      var gd = doc.querySelector('.js-plotly-plot');
+      if (gd && gd.emit) gd.emit('plotly_deselect');
+      setTimeout(function () { var k2 = kaldirDugmesi(); if (k2) k2.click(); }, 500);
+    } catch (e) {}
+  };
+  doc.addEventListener('click', doc._xhClick, true);
+
+  // ---------- Fare etiketleri ----------
+  function etiket(gd, ad) {
+    var el = gd.querySelector('.xh-' + ad);
+    if (!el) {
+      el = doc.createElement('div');
+      el.className = 'xh-' + ad;
+      el.style.cssText = 'position:absolute;z-index:1000;pointer-events:none;display:none;background:#131722;' +
+        'color:#fff;font:600 12px/1.2 sans-serif;padding:3px 7px;border-radius:3px;white-space:nowrap;' +
+        'box-shadow:0 1px 4px rgba(0,0,0,.35)';
+      gd.appendChild(el);
+    }
+    return el;
+  }
+
+  function fareBaglan(gd) {
+    if (gd._xhMove) {
+      gd.removeEventListener('mousemove', gd._xhMove);
+      gd.removeEventListener('mouseleave', gd._xhHide);
+    }
+    function gizle() {
+      ['p', 't'].forEach(function (k) { var e = gd.querySelector('.xh-' + k); if (e) e.style.display = 'none'; });
+    }
+    function hareket(ev) {
+      try {
+        var fl = gd._fullLayout;
+        if (!fl || !fl.xaxis || !fl.yaxis) return;
+        var drags = Array.prototype.slice.call(gd.querySelectorAll('.nsewdrag'));
+        if (!drags.length) return;
+        var g = gd.getBoundingClientRect(), hit = -1, r, alt = 0, i;
+        for (i = 0; i < drags.length; i++) {
+          r = drags[i].getBoundingClientRect();
+          alt = Math.max(alt, r.bottom);
+          if (hit < 0 && ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) hit = i;
+        }
+        if (hit < 0) { gizle(); return; }
+        r = drags[hit].getBoundingClientRect();
+        var meta = (gd.layout && gd.layout.meta) || {};
+        var dec = meta.dec == null ? 2 : meta.dec;
+
+        var pe = etiket(gd, 'p');
+        if (hit === 0) {
+          var fiyat = fl.yaxis.p2c(ev.clientY - r.top);
+          pe.textContent = Number(fiyat).toLocaleString('tr-TR', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+          pe.style.display = 'block';
+          pe.style.left = (drags[0].getBoundingClientRect().right - g.left + 3) + 'px';
+          pe.style.top = (ev.clientY - g.top - pe.offsetHeight / 2) + 'px';
+        } else { pe.style.display = 'none'; }
+
+        var te = etiket(gd, 't');
+        var xi = Math.round(fl.xaxis.p2c(ev.clientX - r.left));
+        var z = meta.zaman || [], k = xi - (meta.x0 || 0), metin = '';
+        if (k >= 0 && k < z.length) metin = z[k];
+        else if (k >= z.length && z.length) metin = 'ileri +' + (k - z.length + 1) + ' bar';
+        if (metin) {
+          te.textContent = metin;
+          te.style.display = 'block';
+          te.style.left = (ev.clientX - g.left - te.offsetWidth / 2) + 'px';
+          te.style.top = (alt - g.top + 3) + 'px';
+        } else { te.style.display = 'none'; }
+      } catch (e) {}
+    }
+    gd._xhMove = hareket; gd._xhHide = gizle;
+    gd.addEventListener('mousemove', hareket);
+    gd.addEventListener('mouseleave', gizle);
+  }
+
+  // ---------- İki parmakla yakınlaştır / uzaklaştır ----------
+  function dokunBaglan(gd) {
+    if (gd._xhT) {
+      gd.removeEventListener('touchstart', gd._xhT.b, true);
+      gd.removeEventListener('touchmove', gd._xhT.o, true);
+      gd.removeEventListener('touchend', gd._xhT.e, true);
+      gd.removeEventListener('touchcancel', gd._xhT.e, true);
+    }
+    var son = 0;
+    function mesafe(t) { return Math.sqrt(Math.pow(t[0].clientX - t[1].clientX, 2) + Math.pow(t[0].clientY - t[1].clientY, 2)); }
+    function basla(ev) { if (ev.touches.length === 2) { son = mesafe(ev.touches); ev.stopPropagation(); } }
+    function oynat(ev) {
+      if (ev.touches.length !== 2) return;
+      ev.preventDefault(); ev.stopPropagation();
+      var d = mesafe(ev.touches);
+      if (!son) { son = d; return; }
+      var cx = (ev.touches[0].clientX + ev.touches[1].clientX) / 2, cy = (ev.touches[0].clientY + ev.touches[1].clientY) / 2;
+      var drags = gd.querySelectorAll('.nsewdrag'), el = drags[0], i, r;
+      for (i = 0; i < drags.length; i++) {
+        r = drags[i].getBoundingClientRect();
+        if (cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) { el = drags[i]; break; }
+      }
+      if (!el) return;
+      var delta = Math.max(-40, Math.min(40, (son - d) * 1.2));
+      el.dispatchEvent(new P.WheelEvent('wheel', { deltaY: delta, deltaMode: 0, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+      son = d;
+    }
+    function bitir(ev) { if (ev.touches.length < 2) son = 0; }
+    gd._xhT = { b: basla, o: oynat, e: bitir };
+    gd.addEventListener('touchstart', basla, { capture: true, passive: false });
+    gd.addEventListener('touchmove', oynat, { capture: true, passive: false });
+    gd.addEventListener('touchend', bitir, true);
+    gd.addEventListener('touchcancel', bitir, true);
+  }
+
+  function tara() {
+    var liste = doc.querySelectorAll('.js-plotly-plot');
+    for (var i = 0; i < liste.length; i++) {
+      var gd = liste[i];
+      if (gd._xhTok !== TOKEN) {
+        gd._xhTok = TOKEN;
+        if (P.getComputedStyle(gd).position === 'static') gd.style.position = 'relative';
+        fareBaglan(gd);
+        dokunBaglan(gd);
+      }
+    }
+  }
+  tara();
+  var bekle = null;
+  if (P._xhObs) P._xhObs.disconnect();
+  P._xhObs = new P.MutationObserver(function () {
+    if (bekle) return;
+    bekle = setTimeout(function () { bekle = null; tara(); }, 300);
+  });
+  P._xhObs.observe(doc.body, { childList: true, subtree: true });
+})();
+</script>
+"""
+
+
 DURUM_AD = {"devam": "Devam ediyor", "ulasti": "Hedefe ulaştı ✓", "basarisiz": "Gerçekleşmedi ✗"}
 
 ACIKLAMA = {
@@ -479,7 +664,11 @@ def tutamak(fig, noktalar, p, ts, metin):
     fig.add_trace(go.Scatter(
         x=[ts(i) for i, _ in noktalar], y=[y for _, y in noktalar], mode="markers",
         marker=dict(size=14, opacity=0.01, color=ACC), customdata=[pid_of(p)] * len(noktalar),
-        hovertemplate=f"<b>{p['ad']}</b><br>{metin}<br>Tıkla: formasyonu vurgula<extra></extra>",
+        hovertemplate=(f"<b>{p['ad']}</b><br>"
+                       + ("Yükseliş 🟢" if p["yon"] > 0 else "Düşüş 🔴" if p["yon"] < 0 else "Nötr 🟠")
+                       + f" · {DURUM_AD[p['durum']]}<br>"
+                       + (f"Hedef: {fmt(p['hedef'])}" if p["hedef"] is not None else "Hedef: kırılım bekleniyor")
+                       + "<br><i>Tıkla: çizgileri vurgula, ayrıntıyı aç</i><extra></extra>"),
         showlegend=False, selected=sabit, unselected=sabit), 1, 1)
 
 
@@ -561,7 +750,6 @@ def grafik(d, des, ayar, anahtar):
     figurler = sorted([p for p in fg if p["grp"] == "geo"][-4:] + [p for p in fg if p["grp"] == "kirilim"][-3:]
                       + [p for p in fg if p["grp"] == "trend"][-2:], key=lambda p: p["son"])
     ilk_f = ilk_h = True
-    kullan = []
     for p in figurler:
         ak = pid_of(p) == ayar.get("sec")  # tıklanan formasyon
         if ayar["figur"]:
@@ -573,20 +761,9 @@ def grafik(d, des, ayar, anahtar):
             for k, cz in enumerate(p["cizgiler"]):
                 nokta = k == 1 and (len(p["cizgiler"][0]) >= 3 or p["tur"] in ("Çift tepe", "Çift dip"))
                 fig.add_trace(go.Scatter(x=[ts(i) for i, _ in cz], y=[y for _, y in cz], mode="lines",
-                                         line=dict(color=ACC, width=6 if ak else 2, dash="dot" if nokta else "solid"),
+                                         line=dict(color=ACC, width=8 if ak else 4, dash="dot" if nokta else "solid"),
                                          hoverinfo="skip", legendgroup="figur", name="Formasyonlar", showlegend=ilk_f), 1, 1)
                 ilk_f = False
-            for i, y, txt in p["etk"]:  # Dip 1 / Tepe 2 kutuları
-                fig.add_annotation(x=ts(i), y=y, xref="x", yref="y", text=txt, showarrow=False,
-                                   yshift=-16 if p["yon"] > 0 else 16, bgcolor=ACC, borderpad=3,
-                                   font=dict(color="white", size=11))
-            ys = [y for cz in p["cizgiler"] for _, y in cz]
-            xm, ym = (p["bas"] + p["son"]) / 2, max(ys)
-            cak = sum(1 for xo, yo in kullan if abs(xo - xm) < 30 and abs(yo - ym) < yr * 0.05)
-            kullan.append((xm, ym))
-            fig.add_annotation(x=ts(xm), y=ym, xref="x", yref="y", text=p["ad"],
-                               showarrow=False, yshift=20 + 24 * cak, bgcolor=rgba(ACC, 0.10), bordercolor=ACC, borderpad=3,
-                               font=dict(color=ACC, size=11))
         if ayar["hedef"] and p["hedef"] is not None:
             uzun = max(15, p["son"] - p["bas"])
             hr = "#9ca3af" if p["durum"] != "devam" else ACC
@@ -616,8 +793,6 @@ def grafik(d, des, ayar, anahtar):
     fig.add_hline(y=son_f, line_dash="dot", line_color=renk_f, line_width=1, row=1, col=1)
     fig.add_annotation(xref="paper", yref="y", x=1, y=son_f, text=f"{fmt(son_f)}", showarrow=False, xanchor="left",
                        bgcolor=renk_f, borderpad=3, font=dict(color="white", size=12))
-    fig.add_annotation(xref="paper", yref="paper", x=0.003, y=1.0, xanchor="left", yanchor="top", showarrow=False,
-                       text=ayar["baslik"], font=dict(size=13, color=yazi), align="left")
 
     if ayar["rsi"]:
         fig.add_trace(go.Scatter(x=xg, y=g.RSI, name="RSI", line=dict(color="#e67e22", width=1.4), **ht("RSI")), sat["rsi"], 1)
@@ -640,7 +815,7 @@ def grafik(d, des, ayar, anahtar):
                      spikethickness=1, spikedash="dot", spikecolor="#9ca3af")
     fig.add_shape(type="rect", xref="paper", yref="paper", x0=0, y0=0, x1=1, y1=1, layer="above",
                   fillcolor="rgba(0,0,0,0)", line=dict(color="#dc2626", width=4))
-    fig.update_layout(height=860, margin=dict(l=10, r=80, t=46, b=10), uirevision=anahtar, dragmode="pan",
+    fig.update_layout(meta=dict(zaman=zg, x0=int(xg[0]), dec=4 if abs(son_f) < 10 else 2), height=860, margin=dict(l=10, r=80, t=46, b=10), uirevision=anahtar, dragmode="pan",
                       paper_bgcolor=zemin, plot_bgcolor=zemin, font=dict(color=yazi), hovermode="closest", hoverdistance=25, clickmode="event+select",
                       legend=dict(orientation="h", y=1.0, yanchor="bottom", x=0, bgcolor="rgba(0,0,0,0)", font=dict(size=11)),
                       newshape=dict(line=dict(color=ACC, width=2)))
@@ -660,8 +835,8 @@ ayar = {
     "trend": r1[2].toggle("Trend çizgileri", True),
     "isaret": r1[3].toggle("Mum/kesişim işaretleri", True),
 }
-FIL = {"devam": r1[4].toggle("🔵 Devam eden", True), "ulasti": r1[5].toggle("✅ Hedefe ulaşan", True),
-       "basarisiz": r1[6].toggle("❌ Gerçekleşmeyen", True)}
+FIL = {"devam": r1[4].toggle("🔵 Devam eden", True), "ulasti": r1[5].toggle("✅ Hedefe ulaşan", False),
+       "basarisiz": r1[6].toggle("❌ Gerçekleşmeyen", False)}
 r2 = st.columns([1.1, 1, 1.1, 1.1, 1, 1.3])
 ayar.update({
     "ma": r2[0].toggle("Hareketli ort.", True),
@@ -720,7 +895,7 @@ def panel():
     sec = secili_pid()
     st.plotly_chart(grafik(d, des, dict(ayar, baslik=baslik, sec=sec, vade=vade), f"{secim}{vade}"), use_container_width=True,
                     on_select="rerun", selection_mode="points", key="grafik_secim",
-                    config={"scrollZoom": True, "displaylogo": False,
+                    config={"scrollZoom": True, "displaylogo": False, "responsive": True,
                             "modeBarButtonsToAdd": ["drawline", "drawopenpath", "drawrect", "drawcircle", "eraseshape"]})
     pp = next((q for q in des if pid_of(q) == sec), None) if sec else None
     if pp:
@@ -754,6 +929,7 @@ def panel():
 
 with tab1:
     panel()
+    components.html(CAPRAZ_JS, height=0)
     st.warning("Eğitim amaçlıdır, yatırım tavsiyesi değildir. Hedefler klasik ölçülü hareket yöntemiyle hesaplanır, garanti vermez.")
 
 with tab2:
